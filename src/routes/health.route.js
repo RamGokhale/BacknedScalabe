@@ -4,5 +4,6 @@ import { healthController } from "../controllers/health.controller.js";
 const router = Router();
 
 router.get("/", healthController.getHealth);
+router.get("/db", healthController.getDbHealth);
 
 export default router;

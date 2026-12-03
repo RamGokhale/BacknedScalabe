@@ -10,6 +10,15 @@ class HealthController {
       next(error);
     }
   };
+
+  getDbHealth = async (req, res, next) => {
+    try {
+      const data = await healthService.getDatabaseHealth();
+      return new ApiResponse(200, data, "Database connection is healthy").send(res);
+    } catch (error) {
+      next(error);
+    }
+  };
 }
 
 export const healthController = new HealthController();
