@@ -1,0 +1,62 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Check JS syntax
+        run: find src -name "*.js" -exec node --check {} +
+
+      - name: Install production dependencies
+        run: npm ci --omit=dev
+
+      - name: Package release zip
+        run: zip -rq backend-release.zip src package.json package-lock.json node_modules
+
+      - name: Upload zip artifact (7 days backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-release-${{ github.sha }}
+          path: backend-release.zip
+          retention-days: 7
+
+  cd:
+    needs: ci
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ap-south-1
+
+      - name: Deploy to all ASG EC2 servers via SSM
+        run: |
+          aws ssm send-command \
+            --document-name "AWS-RunShellScript" \
+            --targets "Key=tag:aws:autoscaling:groupName,Values=backend-asg" \
+            --parameters 'commands=["su - ubuntu -c \"cd /home/ubuntu/BacknedScalabe && git fetch origin main && git reset --hard origin/main && npm ci --omit=dev && pm2 restart all --update-env\""]'
