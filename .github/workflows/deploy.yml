@@ -55,8 +55,34 @@ jobs:
           aws-region: ap-south-1
 
       - name: Deploy to all ASG EC2 servers via SSM
+        env:
+          SHA: ${{ github.sha }}
         run: |
-          aws ssm send-command \
+          DEPLOY_CMD="su - ubuntu -c 'set -e; cd /home/ubuntu/BacknedScalabe; git fetch origin main; git reset --hard origin/main; npm ci --omit=dev; pm2 restart all --update-env'"
+          PARAMS=$(jq -n --arg cmd "$DEPLOY_CMD" '{commands: [$cmd]}')
+
+          CMD_ID=$(aws ssm send-command \
             --document-name "AWS-RunShellScript" \
+            --comment "Backend Deploy ($SHA)" \
             --targets "Key=tag:aws:autoscaling:groupName,Values=backend-asg" \
-            --parameters 'commands=["su - ubuntu -c \"cd /home/ubuntu/BacknedScalabe && git fetch origin main && git reset --hard origin/main && npm ci --omit=dev && pm2 restart all --update-env\""]'
+            --parameters "$PARAMS" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: $CMD_ID"
+
+          for i in $(seq 1 36); do
+            STATUS=$(aws ssm list-commands --command-id "$CMD_ID" --query "Commands[0].Status" --output text)
+            echo "Status ($i): $STATUS"
+            if [ "$STATUS" = "Success" ]; then
+              exit 0
+            fi
+            if [ "$STATUS" != "Pending" ] && [ "$STATUS" != "InProgress" ] && [ "$STATUS" != "Delayed" ]; then
+              aws ssm list-command-invocations --command-id "$CMD_ID" --details
+              exit 1
+            fi
+            sleep 5
+          done
+
+          echo "Timed out waiting for SSM deployment"
+          exit 1
