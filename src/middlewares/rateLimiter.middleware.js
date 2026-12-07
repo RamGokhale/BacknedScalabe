@@ -20,7 +20,7 @@ export const createRateLimiter = ({
   timer.unref();
 
   return (req, res, next) => {
-    if (skip(req)) {
+    if (process.env.RATE_LIMIT_ENABLED === "false" || skip(req)) {
       return next();
     }
 
