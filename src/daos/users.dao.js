@@ -11,7 +11,7 @@ class UsersDao {
 
     const [countsResult, coinsResult] = await Promise.all([
       baseDao.query(`
-        SELECT t.name AS tableName, SUM(p.rows) AS rowCount
+        SELECT t.name AS tableName, SUM(p.rows) AS totalRows
         FROM sys.tables t
         INNER JOIN sys.partitions p ON t.object_id = p.object_id
         WHERE p.index_id IN (0, 1)
@@ -28,7 +28,7 @@ class UsersDao {
     const counts = { Users: 0, Wallets: 0, WalletTransactions: 0 };
 
     for (const row of countsResult.recordset) {
-      counts[row.tableName] = Number(row.rowCount) || 0;
+      counts[row.tableName] = Number(row.totalRows) || 0;
     }
 
     return {

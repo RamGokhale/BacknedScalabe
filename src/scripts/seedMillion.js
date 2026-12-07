@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import sql from "mssql";
 
 const TOTAL_TARGET = Number(process.argv[2] || process.env.SEED_TARGET || 1000000);
-const BATCH_SIZE = Math.min(Math.max(Number(process.env.SEED_BATCH || 10000), 1), 10000);
+const BATCH_SIZE = Math.min(Math.max(Number(process.env.SEED_BATCH || 1000), 1), 10000);
 const SEED_PASSWORD = process.env.SEED_PASSWORD || "Password123";
 
 if (!Number.isInteger(TOTAL_TARGET) || TOTAL_TARGET < 1) {
@@ -72,6 +72,8 @@ const runSeed = async () => {
       trustServerCertificate: process.env.DB_TRUST_CERT !== "false"
     }
   }).connect();
+
+  console.log(`Connected to RDS. Seeding ${TOTAL_TARGET.toLocaleString()} users in batches of ${BATCH_SIZE.toLocaleString()}...`);
 
   try {
     const startMs = Date.now();
