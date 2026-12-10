@@ -9,11 +9,13 @@
     "db:init": "node src/scripts/initDb.js",
     "db:seed": "node src/scripts/seedMillion.js",
     "load:test": "node src/scripts/loadTest.js",
+    "load:journey": "node src/scripts/journeyLoadTest.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "lint": "eslint src tests",
     "format": "prettier --write \"src/**/*.js\" \"tests/**/*.js\""
   },
   "dependencies": {
+    "@aws-sdk/client-cloudwatch": "^3.1188.0",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",

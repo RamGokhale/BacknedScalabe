@@ -22,7 +22,10 @@ const envSchema = z.object({
   DB_POOL_MAX: z.coerce.number().int().positive().default(10),
   DB_ENCRYPT: booleanString(true),
   DB_TRUST_CERT: booleanString(true),
-  RATE_LIMIT_ENABLED: booleanString(true)
+  RATE_LIMIT_ENABLED: booleanString(true),
+  AWS_REGION: z.string().default("ap-south-1"),
+  ASG_NAME: z.string().default("backend-asg"),
+  RDS_INSTANCE_ID: z.string().default("database-1")
 });
 
 export const parseEnv = (rawEnv) => {

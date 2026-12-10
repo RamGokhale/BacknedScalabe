@@ -57,6 +57,13 @@ export const getPool = async () => {
   return connecting;
 };
 
+export const getPoolStats = () => ({
+  connected: Boolean(pool?.connected),
+  size: pool?.size ?? 0,
+  available: pool?.available ?? 0,
+  pending: pool?.pending ?? 0
+});
+
 export const closeDB = async () => {
   if (pool) {
     await pool.close();
