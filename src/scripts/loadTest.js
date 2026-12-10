@@ -1,10 +1,16 @@
 const baseUrl = (process.argv[2] || process.env.LOAD_TEST_URL || "http://127.0.0.1:5000/api/health").replace(/\/$/, "");
 const concurrency = Math.max(Number(process.argv[3] || process.env.LOAD_CONCURRENCY || 50), 1);
 const totalRequests = Math.max(Number(process.argv[4] || process.env.LOAD_REQUESTS || 1000), 1);
+const method = (process.env.LOAD_METHOD || "GET").toUpperCase();
+const rawBody = process.env.LOAD_BODY || "";
 const token = process.env.LOAD_TEST_TOKEN || "";
 
-const headers = token ? { Authorization: `Bearer ${token}` } : {};
+const baseHeaders = {
+  ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  ...(rawBody ? { "Content-Type": "application/json" } : {})
+};
 
+const runTag = Date.now().toString(36);
 const latencies = [];
 const statusCounts = {};
 const nodeHits = {};
@@ -13,23 +19,28 @@ let networkErrors = 0;
 let nextIndex = 0;
 
 const worker = async () => {
-  while (true) {
+  while (nextIndex < totalRequests) {
     const current = nextIndex;
     nextIndex += 1;
-    if (current >= totalRequests) {
-      return;
-    }
+
+    const body = rawBody
+      ? rawBody.replaceAll("{{id}}", `${runTag}_${current}`)
+      : undefined;
 
     const start = performance.now();
     try {
-      const response = await fetch(baseUrl, { headers });
+      const response = await fetch(baseUrl, {
+        method,
+        headers: baseHeaders,
+        ...(body ? { body } : {})
+      });
       const elapsed = performance.now() - start;
       latencies.push(elapsed);
 
       statusCounts[response.status] = (statusCounts[response.status] || 0) + 1;
 
-      const body = await response.json().catch(() => null);
-      const nodeData = body?.data?.node || body?.data;
+      const payload = await response.json().catch(() => null);
+      const nodeData = payload?.data?.node || payload?.data;
       if (nodeData?.hostname && nodeData?.port) {
         const key = `${nodeData.hostname}:${nodeData.port}`;
         nodeHits[key] = (nodeHits[key] || 0) + 1;
@@ -43,7 +54,7 @@ const worker = async () => {
 };
 
 const run = async () => {
-  console.log(`Starting load test: url=${baseUrl} virtualUsers=${concurrency} totalRequests=${totalRequests}`);
+  console.log(`Starting load test: ${method} ${baseUrl} virtualUsers=${concurrency} totalRequests=${totalRequests}`);
   const startedAt = performance.now();
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));

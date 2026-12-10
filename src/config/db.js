@@ -1,69 +1,67 @@
 import sql from "mssql";
+import { env } from "./env.js";
+import { DB } from "./constants.js";
+import { logger } from "../utils/logger.js";
 
-let poolInstance = null;
-let poolConnectPromise = null;
+// WHAT: Owns one shared MSSQL connection pool for the whole Node process.
+// WHY: Opening a connection per request is slow; a pool reuses up to DB_POOL_MAX connections.
 
-const getDbConfig = () => {
-  if (!process.env.DB_HOST || !process.env.DB_USER || !process.env.DB_PASSWORD) {
-    throw new Error("Missing required database environment variables: DB_HOST, DB_USER, DB_PASSWORD");
-  }
+let pool = null;
+let connecting = null;
 
-  return {
-    server: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT) || 1433,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME || "master",
-    pool: {
-      max: Number(process.env.DB_POOL_MAX) || 10,
-      min: 0,
-      idleTimeoutMillis: 30000
-    },
-    options: {
-      encrypt: process.env.DB_ENCRYPT !== "false",
-      trustServerCertificate: process.env.DB_TRUST_CERT !== "false"
-    }
-  };
+const buildConfig = () => ({
+  server: env.DB_HOST,
+  port: env.DB_PORT,
+  user: env.DB_USER,
+  password: env.DB_PASSWORD,
+  database: env.DB_NAME,
+  connectionTimeout: DB.CONNECT_TIMEOUT_MS,
+  requestTimeout: DB.REQUEST_TIMEOUT_MS,
+  pool: { max: env.DB_POOL_MAX, min: 0, idleTimeoutMillis: DB.IDLE_TIMEOUT_MS },
+  options: { encrypt: env.DB_ENCRYPT, trustServerCertificate: env.DB_TRUST_CERT }
+});
+
+// WHAT: Clears the cached pool so the next query opens a fresh one.
+// WHY: This is our "reconnect": after a network blip the app heals itself on the next request.
+const resetPool = () => {
+  pool = null;
+  connecting = null;
 };
 
+// WHAT: Returns a connected pool, creating it lazily on first use.
+// WHY: Concurrent callers share one in-flight connect promise instead of opening many pools.
 export const getPool = async () => {
-  if (poolInstance?.connected) {
-    return poolInstance;
+  if (pool?.connected) {
+    return pool;
   }
 
-  if (!poolConnectPromise) {
-    const pool = new sql.ConnectionPool(getDbConfig());
-    pool.on("error", () => {
-      poolInstance = null;
-      poolConnectPromise = null;
+  if (!connecting) {
+    const newPool = new sql.ConnectionPool(buildConfig());
+    newPool.on("error", (error) => {
+      logger.error("MSSQL pool error, will reconnect on next query", { error });
+      resetPool();
     });
 
-    poolConnectPromise = pool
+    connecting = newPool
       .connect()
-      .then((connectedPool) => {
-        poolInstance = connectedPool;
-        return connectedPool;
+      .then((connected) => {
+        pool = connected;
+        return connected;
       })
       .catch((error) => {
-        poolInstance = null;
-        poolConnectPromise = null;
+        resetPool();
         throw error;
       });
   }
 
-  return poolConnectPromise;
-};
-
-export const connectDB = async () => {
-  return getPool();
+  return connecting;
 };
 
 export const closeDB = async () => {
-  if (poolInstance) {
-    await poolInstance.close();
-    poolInstance = null;
-    poolConnectPromise = null;
+  if (pool) {
+    await pool.close();
   }
+  resetPool();
 };
 
 export { sql };

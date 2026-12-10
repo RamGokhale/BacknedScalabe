@@ -1,3 +1,5 @@
+// WHAT: Builds the standard success JSON shape { success, statusCode, message, data }.
+// WHY: Every endpoint responds in the same format, so the frontend parses one shape only.
 export class ApiResponse {
   constructor(statusCode, data, message = "Success") {
     this.success = statusCode < 400;

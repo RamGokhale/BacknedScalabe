@@ -1,14 +1,14 @@
 import { Router } from "express";
-import authRouter from "./auth.route.js";
-import healthRouter from "./health.route.js";
-import usersRouter from "./users.route.js";
-import walletRouter from "./wallet.route.js";
+import authRoutes from "./auth.routes.js";
+import healthRoutes from "./health.routes.js";
+import usersRoutes from "./users.routes.js";
+import walletRoutes from "./wallet.routes.js";
 
 const router = Router();
 
-router.use("/auth", authRouter);
-router.use("/health", healthRouter);
-router.use("/users", usersRouter);
-router.use("/wallet", walletRouter);
+router.use("/health", healthRoutes);
+router.use("/auth", authRoutes);
+router.use("/wallet", walletRoutes);
+router.use("/users", usersRoutes);
 
 export default router;

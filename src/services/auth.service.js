@@ -1,93 +1,84 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { authDao } from "../daos/auth.dao.js";
-import { walletDao } from "../daos/wallet.dao.js";
-import { ApiError } from "../utils/ApiError.js";
+import { AUTH, BCRYPT_ROUNDS, DB } from "../config/constants.js";
+import { env } from "../config/env.js";
+import { userRepository as defaultUserRepository } from "../repositories/user.repository.js";
+import { AppError } from "../utils/AppError.js";
+import { walletService as defaultWalletService } from "./wallet.service.js";
 
-const BCRYPT_ROUNDS = 12;
-const DAILY_LOGIN_COINS = 10;
+// Shapes a DB user row into a safe public object without PasswordHash.
+export const toUserDto = (row, walletBalanceOverride) => ({
+  id: row.Id,
+  fullName: row.FullName,
+  email: row.Email,
+  role: row.RoleName || "user",
+  walletBalance: walletBalanceOverride ?? row.WalletBalance ?? 0,
+  createdAt: row.CreatedAt
+});
 
-class AuthService {
-  signAccessToken(userId, role) {
-    const secret = process.env.JWT_SECRET;
-    if (!secret) {
-      throw new Error("Missing JWT_SECRET environment variable");
-    }
-
-    return jwt.sign(
-      { sub: userId, role },
-      secret,
-      { expiresIn: process.env.JWT_EXPIRES_IN || "30d" }
-    );
+export class AuthService {
+  constructor({
+    userRepo = defaultUserRepository,
+    walletSvc = defaultWalletService,
+    jwtSecret = env.JWT_SECRET
+  } = {}) {
+    this.userRepo = userRepo;
+    this.walletSvc = walletSvc;
+    this.jwtSecret = jwtSecret;
   }
 
-  formatUser(user, walletBalanceOverride) {
-    return {
-      id: user.Id,
-      fullName: user.FullName,
-      email: user.Email,
-      role: user.RoleName || "user",
-      walletBalance: walletBalanceOverride ?? user.WalletBalance ?? 0,
-      createdAt: user.CreatedAt
-    };
+  signAccessToken(user) {
+    return jwt.sign({ sub: user.id, role: user.role }, this.jwtSecret, {
+      expiresIn: `${AUTH.TOKEN_TTL_DAYS}d`
+    });
   }
 
   async signup({ fullName, email, password }) {
-    const existing = await authDao.findByEmailForLogin(email);
+    const existing = await this.userRepo.findByEmailForLogin(email);
     if (existing) {
-      throw new ApiError(409, "Email already registered");
+      throw AppError.conflict("Email already registered");
     }
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-
-    let createdUser;
+    let created;
     try {
-      createdUser = await authDao.createUser({ fullName, email, passwordHash });
+      created = await this.userRepo.createWithWallet({ fullName, email, passwordHash });
     } catch (error) {
-      if (error.number === 2601 || error.number === 2627) {
-        throw new ApiError(409, "Email already registered");
+      if (DB.DUPLICATE_KEY_ERRORS.includes(error?.number)) {
+        throw AppError.conflict("Email already registered");
       }
       throw error;
     }
 
-    const user = this.formatUser(createdUser, 0);
-    const accessToken = this.signAccessToken(user.id, user.role);
+    const user = toUserDto(created, 0);
 
-    return { user, accessToken };
+    return { user, accessToken: this.signAccessToken(user) };
   }
 
   async login({ email, password }) {
-    const record = await authDao.findByEmailForLogin(email);
-    if (!record || record.IsActive !== 1) {
-      throw new ApiError(401, "Invalid email or password");
-    }
+    const record = await this.userRepo.findByEmailForLogin(email);
+    const isValid = record?.IsActive === 1 && (await bcrypt.compare(password, record.PasswordHash));
 
-    const isValid = await bcrypt.compare(password, record.PasswordHash);
     if (!isValid) {
-      throw new ApiError(401, "Invalid email or password");
+      throw AppError.unauthorized("Invalid email or password");
     }
 
-    const reward = await walletDao.claimDailyLoginReward(record.Id, DAILY_LOGIN_COINS);
-    const user = this.formatUser(record, reward.balance);
-    const accessToken = this.signAccessToken(user.id, user.role);
+    const reward = await this.walletSvc.claimDailyReward(record.Id);
+    const user = toUserDto(record, reward.balance);
 
     return {
       user,
-      accessToken,
-      dailyReward: {
-        awarded: reward.rewardAwarded,
-        coinsEarned: reward.coinsEarned
-      }
+      accessToken: this.signAccessToken(user),
+      dailyReward: { awarded: reward.awarded, coinsEarned: reward.coinsEarned }
     };
   }
 
   async getProfile(userId) {
-    const record = await authDao.findProfileById(userId);
+    const record = await this.userRepo.findProfileById(userId);
     if (!record) {
-      throw new ApiError(404, "User not found");
+      throw AppError.notFound("User not found");
     }
-
-    return this.formatUser(record);
+    return toUserDto(record);
   }
 }
 

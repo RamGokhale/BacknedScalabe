@@ -1,28 +1,26 @@
-import os from "os";
-import { baseDao } from "../daos/base.dao.js";
+import { baseRepository as defaultBaseRepository } from "../repositories/base.repository.js";
+import { getNodeInfo } from "../utils/nodeInfo.js";
 
-class HealthService {
-  getHealthStatus() {
+export class HealthService {
+  constructor(dbRepo = defaultBaseRepository) {
+    this.dbRepo = dbRepo;
+  }
+
+  getLiveness() {
     return {
       status: "UP",
-      hostname: os.hostname(),
-      port: process.env.PORT || 5000,
-      processId: process.pid,
+      ...getNodeInfo(),
       uptime: process.uptime(),
       timestamp: new Date().toISOString()
     };
   }
 
-  async getDatabaseHealth() {
-    const result = await baseDao.query(
-      "SELECT 1 AS connected, @@SERVERNAME AS dbServer, DB_NAME() AS dbName, GETUTCDATE() AS dbTime"
-    );
-
+  async getReadiness() {
+    const database = await this.dbRepo.ping();
     return {
       status: "UP",
-      hostname: os.hostname(),
-      port: process.env.PORT || 5000,
-      database: result.recordset[0]
+      ...getNodeInfo(),
+      database
     };
   }
 }

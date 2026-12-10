@@ -1,19 +1,13 @@
-import os from "os";
-import { usersDao } from "../daos/users.dao.js";
-import { ApiError } from "../utils/ApiError.js";
+import { WALLET } from "../config/constants.js";
+import { userRepository as defaultUserRepository } from "../repositories/user.repository.js";
+import { walletRepository as defaultWalletRepository } from "../repositories/wallet.repository.js";
+import { AppError } from "../utils/AppError.js";
+import { getNodeInfo } from "../utils/nodeInfo.js";
+import { toTransactionDto } from "./wallet.service.js";
 
-const TX_TYPE_MAP = {
-  1: "CREDIT",
-  2: "DEBIT"
-};
+const NUMERIC_ONLY = /^\d+$/;
 
-const getNodeMeta = () => ({
-  hostname: os.hostname(),
-  port: String(process.env.PORT || 5000),
-  processId: process.pid
-});
-
-const formatUserRow = (row) => ({
+const toUserListItemDto = (row) => ({
   id: row.Id,
   fullName: row.FullName,
   email: row.Email,
@@ -23,48 +17,69 @@ const formatUserRow = (row) => ({
   createdAt: row.CreatedAt
 });
 
-class UsersService {
+const toCounts = (countRows) => {
+  const counts = { Users: 0, Wallets: 0, WalletTransactions: 0 };
+  for (const row of countRows) {
+    counts[row.tableName] = Number(row.totalRows) || 0;
+  }
+  return counts;
+};
+
+export class UsersService {
+  constructor({ userRepo = defaultUserRepository, walletRepo = defaultWalletRepository } = {}) {
+    this.userRepo = userRepo;
+    this.walletRepo = walletRepo;
+  }
+
   async getScaleStats() {
-    const stats = await usersDao.getScaleStats();
+    const { countRows, totalCoins, dbQueryMs } = await this.userRepo.getScaleStats();
+    const counts = toCounts(countRows);
+
     return {
-      ...stats,
-      node: getNodeMeta()
+      totalUsers: counts.Users,
+      totalWallets: counts.Wallets,
+      totalTransactions: counts.WalletTransactions,
+      totalCoins,
+      dbQueryMs,
+      node: getNodeInfo()
     };
   }
 
+  // Fetches limit + 1 rows so we know if another page exists without running a COUNT query.
   async listUsers({ limit, cursor, search }) {
-    const data = await usersDao.listUsers({ limit, cursor, search });
+    const { rows, dbQueryMs } =
+      search && NUMERIC_ONLY.test(search)
+        ? await this.userRepo.findListItemById(Number(search))
+        : await this.userRepo.listPage({ limit: limit + 1, cursor, emailPrefix: search });
+
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+
     return {
-      users: data.items.map(formatUserRow),
-      hasMore: data.hasMore,
-      nextCursor: data.nextCursor,
-      dbQueryMs: data.dbQueryMs,
-      node: getNodeMeta()
+      users: pageRows.map(toUserListItemDto),
+      hasMore,
+      nextCursor: hasMore ? pageRows[pageRows.length - 1].Id : null,
+      dbQueryMs,
+      node: getNodeInfo()
     };
   }
 
   async getUserDetail(userId) {
-    const data = await usersDao.getUserDetail(userId);
-    if (!data.user) {
-      throw new ApiError(404, "User not found");
+    const startedAt = performance.now();
+    const [{ rows }, transactions] = await Promise.all([
+      this.userRepo.findListItemById(userId),
+      this.walletRepo.getTransactions(userId, WALLET.INSPECTOR_HISTORY_LIMIT)
+    ]);
+
+    if (!rows.length) {
+      throw AppError.notFound("User not found");
     }
 
     return {
-      user: {
-        ...formatUserRow(data.user),
-        walletUpdatedAt: data.user.WalletUpdatedAt || null
-      },
-      transactions: data.transactions.map((tx) => ({
-        id: Number(tx.Id),
-        type: TX_TYPE_MAP[tx.Type] || "CREDIT",
-        amount: tx.Amount,
-        balanceAfter: tx.BalanceAfter,
-        reason: tx.Reason,
-        rewardDate: tx.RewardDate,
-        createdAt: tx.CreatedAt
-      })),
-      dbQueryMs: data.dbQueryMs,
-      node: getNodeMeta()
+      user: toUserListItemDto(rows[0]),
+      transactions: transactions.map(toTransactionDto),
+      dbQueryMs: Math.round((performance.now() - startedAt) * 100) / 100,
+      node: getNodeInfo()
     };
   }
 }
